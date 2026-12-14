@@ -1,0 +1,1153 @@
+{
+  "id": "story-writer",
+  "name": "Story Writer",
+  "version": "1.0.0",
+  "description": "Story Writer: a per-project Story tab that runs a setup wizard (what the story is about, basics, and — per element: premise, plot outline, setting/world, characters, relationships, themes, endings/routes/choices, style rules, banned words — a mode of 'I write it' / 'AI drafts, I edit' / 'AI generates') and then drives the writing pipeline with cards: records -> pilot chapter -> cold read -> cold-read fixes -> owner review gate -> chapters in order, each written from the previous chapter's handoff (each: write -> cold read -> cold-read fixes) -> review passes (structure, character, pacing, line, copyedit, plus AI-tell / echo-word / sentence-shape) -> final export. Every cold-read card runs in a FRESH session that sees only the chapter text (plus earlier chapters as a player would see them) — never the brief, records, cards or other worker output. The dashboard shows each stage's cards, worker status, per-chapter progress, character sheets (including first introduction), the per-chapter emotion/attitude matrix, who-knows-what, setup/payoff tracking, cold-read items and fix status, the choices map, a glossary, and chapter recaps. The owner reviews the pilot (and any written chapter) in rounds: notes anchored to lines of the draft, then Approve or Request changes — every note goes to a revision card, the writer records how each was handled, the redraft is cold-read again and comes back as the next round. Worker sessions pull context and push results through story_get_brief, story_get_records, story_submit_records, story_submit_chapter, story_update_state, story_add_style_rules, story_report_review, story_cold_read_get_text, story_submit_cold_read, story_submit_cold_read_fixes and story_submit_owner_review_fixes; the writer (default Claude Opus 5.5) and reviewer models are configurable below.",
+  "concurrency": 1,
+  "memory_mib": 256,
+  "deadline_secs": 30,
+  "capabilities": [
+    "store",
+    "settings",
+    "cards",
+    "files-write",
+    "models",
+    "user-authority"
+  ],
+  "hooks": [
+    "mcp.tool.invoke",
+    "http.request.before",
+    "http.request.authed",
+    "card.step.after",
+    "timer.tick"
+  ],
+  "routes": {
+    "public": [
+      {
+        "method": "GET",
+        "path": "/plugin-api/v1/story-writer"
+      }
+    ],
+    "authed": [
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/state"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/defaults"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/models"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/wizard"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/generate"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/start"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/approve"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/feedback"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/retry"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/recreate"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/models/story"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/export"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/cards"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/chapter"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/review/note"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/review/note/update"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/review/note/delete"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/review/decide"
+      }
+    ]
+  },
+  "ui": {
+    "items": [
+      {
+        "kind": "project",
+        "id": "story-writer",
+        "label": "Story",
+        "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg>",
+        "path": "/plugin-api/v1/story-writer"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "writer_model",
+      "label": "Writer model",
+      "description": "Default pilot writer: the model (provider:model[@account]) for records, generated story elements, the pilot chapter and its cold-read fix / revision cards — and for chapters too unless Chapter writer model is set. A story can override it in its Story tab. Default: Claude Opus 5.5 — the owner rejected GPT-5.6 Sol's prose on a pilot read; judge any writer model by a pilot chapter the owner plays, and switch models when a pilot fails, rather than adding more rules.",
+      "type": "string",
+      "default": "claude:claude-opus-5-5@acc_00efb018b53b417996c3ec27f7ecc333",
+      "placeholder": "claude:claude-opus-5-5@acc_00efb018b53b417996c3ec27f7ecc333"
+    },
+    {
+      "id": "chapter_writer_model",
+      "label": "Chapter writer model",
+      "description": "Default chapter writer: the model for chapters 2 onward and their cold-read fix / revision cards. Leave blank to use the pilot writer's model. A story can override it in its Story tab.",
+      "type": "string",
+      "placeholder": "Same as the writer model"
+    },
+    {
+      "id": "reviewer_model",
+      "label": "Reviewer model",
+      "description": "Model id (provider:model[@account]) the pipeline assigns to the structure / character / pacing / line / copyedit review-pass cards, and to the cold-read (C1) card — always a FRESH session with no story context, only the chapter text.",
+      "type": "string",
+      "placeholder": "claude:claude-opus-5-5@<account>"
+    }
+  ],
+  "mcp_tools": [
+    {
+      "name": "story_get_brief",
+      "description": "Get this story's brief: the setup-wizard answers (title, genre, format, chapter count, POV/tense, tone, audience/rating, premise, plot outline, setting/world, characters, relationships, themes, endings/routes/choices), its style rules and banned words, owner/review feedback, owner review rounds being redrafted, and the pipeline state. Call this first in any story-writing or reviewing turn. With no arguments it returns a summary under ~20k characters: basics, ALL style rules, banned words, the newest feedback, a state summary, and long elements clipped or listed as id + name. Fetch what you need in full with sections, e.g. {sections:[\"elements.plot_outline\", \"elements.characters\"]}, {sections:[\"feedback\"]}, {sections:[\"owner_reviews\"]}, {sections:[\"elements.characters.<id>\"]}. Anything cut is listed under \"truncated\" with the call that fetches it; max_chars raises the cap; full:true returns the old unsummarized dump (can exceed 100k characters).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Return these sections in full instead of the default summary: basics, rules, banned_words, feedback, owner_reviews, state, elements, lesson_overrides, or one element: elements.premise, elements.plot_outline, elements.setting, elements.characters, elements.relationships, elements.themes, elements.endings, elements.style_rules, elements.banned_words — or one item by id: elements.characters.<id>, elements.relationships.<id>, elements.endings.<id>. An unknown name is an error listing the valid ones."
+          },
+          "max_chars": {
+            "type": "integer",
+            "minimum": 5000,
+            "description": "Cap on the result's size in characters (default 20000, max 250000). Anything cut is listed under \"truncated\" with the call that fetches it."
+          },
+          "full": {
+            "type": "boolean",
+            "description": "Return the whole brief, every feedback entry, every owner note and the full pipeline state, unsummarized and uncapped (can exceed 100k characters)."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_get_records",
+      "description": "Get the story's living records: character sheets, relationships, who-knows-what per route, choices, the setup/payoff list (promise -> progress -> payoff), the glossary, per-chapter state (the emotion/attitude matrix), scene-fact sheets, and prior chapter recaps. Call before drafting or reviewing a chapter so reactions only come from characters who could know. Optionally limit to some sections and/or cap chapter-indexed sections to a given chapter.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "characters",
+                "relationships",
+                "knowledge",
+                "choices",
+                "setups",
+                "glossary",
+                "chapter_state",
+                "scene_sheets",
+                "recaps",
+                "handoffs"
+              ]
+            },
+            "description": "Limit the result to these sections (default: all)."
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Limit chapter-indexed sections (chapter_state, recaps, handoffs) to this chapter and earlier."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_submit_records",
+      "description": "Save updated story records after drafting or reviewing a chapter: character sheets, relationships, who-knows-what, choices, setup/payoff progress, glossary, per-chapter state, scene sheets, or recaps. Pass only the sections that changed; items are upsert-merged by identity (id, or term/chapter for glossary/chapter_state/recaps) so untouched items and fields are kept.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "object",
+            "properties": {
+              "characters": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "first_intro": {
+                      "type": "object",
+                      "properties": {
+                        "chapter": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "scene": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "chapter",
+                        "scene",
+                        "line"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "relationships": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "a": {
+                      "type": "string"
+                    },
+                    "b": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "knowledge": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fact": {
+                      "type": "string"
+                    },
+                    "known_by": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "character": {
+                            "type": "string"
+                          },
+                          "since_chapter": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "character",
+                          "since_chapter"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "options": {
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "setups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "promise": {
+                      "type": "string"
+                    },
+                    "setup_chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "glossary": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "term": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "definition": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "term"
+                  ]
+                }
+              },
+              "chapter_state": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              },
+              "scene_sheets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "scene": {
+                      "type": "string"
+                    },
+                    "unexplained": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "name",
+                              "term",
+                              "rule"
+                            ]
+                          },
+                          "answered_in": {
+                            "type": "object",
+                            "properties": {
+                              "chapter": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "scene": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "chapter"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "kind",
+                          "answered_in"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "recaps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "recap": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              },
+              "handoffs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "notes": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "description": "Partial records update, keyed by section (characters, relationships, knowledge, choices, setups, glossary, chapter_state, scene_sheets, recaps, handoffs); each value is an array of items for that section. Items with a matching identity (id, or `term`/`chapter` for glossary/chapter_state/recaps/handoffs) merge over the existing item (send only the changed fields); others are appended and must carry the section's essential fields (characters: id+name, relationships: id+a+b, knowledge: id+fact+known_by, choices: id+chapter+options, setups: id+promise+setup_chapter, glossary: term+definition, scene_sheets: id+chapter+scene, recaps: chapter+recap, handoffs: chapter+notes)."
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_submit_chapter",
+      "description": "Submit a chapter's full text (pilot or any later chapter). Stored and mirrored to story/chapters/ in the project repo. Include a short recap, the cumulative continuity handoff the next chapter is written from (required on pilot/chapter cards), and any records update (who-knows-what, setup/payoff, scene sheets) the chapter caused.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Chapter number (0 = pilot)."
+          },
+          "markdown": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The complete chapter text."
+          },
+          "recap": {
+            "type": "string",
+            "description": "Short recap of this chapter for later context."
+          },
+          "handoff": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Cumulative continuity handoff for the next chapter (required for every chapter draft). Start from the previous chapter's handoff, carry every item forward (mark resolved ones resolved, don't drop them), and add this chapter's: causal chain (what happened because of what, with chapters), consequences still in play (injuries, debts, promises, grudges, who knows what), relationships now and why they changed, and open threads the next chapter must pick up."
+          },
+          "records": {
+            "type": "object",
+            "properties": {
+              "characters": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "first_intro": {
+                      "type": "object",
+                      "properties": {
+                        "chapter": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "scene": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "chapter",
+                        "scene",
+                        "line"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "relationships": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "a": {
+                      "type": "string"
+                    },
+                    "b": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "knowledge": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fact": {
+                      "type": "string"
+                    },
+                    "known_by": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "character": {
+                            "type": "string"
+                          },
+                          "since_chapter": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "character",
+                          "since_chapter"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "options": {
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "setups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "promise": {
+                      "type": "string"
+                    },
+                    "setup_chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "glossary": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "term": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "definition": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "term"
+                  ]
+                }
+              },
+              "chapter_state": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              },
+              "scene_sheets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "scene": {
+                      "type": "string"
+                    },
+                    "unexplained": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "name",
+                              "term",
+                              "rule"
+                            ]
+                          },
+                          "answered_in": {
+                            "type": "object",
+                            "properties": {
+                              "chapter": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "scene": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "chapter"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "kind",
+                          "answered_in"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              "recaps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "recap": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              },
+              "handoffs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "chapter": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "notes": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chapter"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false,
+            "description": "Optional partial records update this chapter causes (same shape as story_submit_records)."
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Your card's pipeline unit: the value of the `<!-- story-writer:unit=... -->` line at the end of your card, e.g. \"revision:owner:3:1#1\" (the whole comment works too). Required while the owner has the chapter back for a redraft."
+          }
+        },
+        "required": [
+          "chapter",
+          "markdown"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_update_state",
+      "description": "Report progress on a pipeline stage: its status, a short status note for the dashboard, and any structured data (e.g. an element draft). `data` is shallow-merged into the stored state data: send only the keys you're changing — keys you leave out are kept, a key set to null is deleted; replace:true swaps the whole data object. The current stage itself is owned by the plugin's stage machine (driven by card.step.after / timer.tick) — this tool never moves it.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "setup",
+              "records",
+              "pilot",
+              "pilot_review",
+              "chapters",
+              "review",
+              "final"
+            ],
+            "description": "Which stage this status/note is about (does not move the pipeline)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "done",
+              "blocked"
+            ],
+            "description": "This stage's status."
+          },
+          "note": {
+            "type": "string",
+            "description": "Short status note shown on the dashboard."
+          },
+          "data": {
+            "type": "object",
+            "description": "Stage-specific structured data, shallow-merged into the stored state.data: send only the keys you're changing (e.g. {\"draft_setting\": ...}); keys you leave out are kept; a key set to null is deleted."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Replace state.data wholesale with `data` instead of merging (drops every key not sent). Default false."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_add_style_rules",
+      "description": "Append story-wide style rules to the brief — e.g. the rules an owner review asks for. Written directly (not as a draft for approval): the owner's existing rules are kept untouched, a rule already present (ignoring case and surrounding whitespace) is skipped, and each added rule stores its source (e.g. \"story/reviews/chapter-01-owner.md:41\"), your session/card id and a timestamp. The owner sees every agent-added rule tagged \"added from <source>\" in the wizard and dashboard and can edit or delete it like their own. Every card rendered after the call (writing, revision, cold-read fix, review) carries the new rules. Returns {added, skipped_duplicates, total}.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 20,
+            "description": "Story-wide style rules to append, one instruction each (max 2000 characters). A rule already present (ignoring case and surrounding whitespace) is skipped."
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the rules come from, shown to the owner as \"added from <source>\", e.g. \"story/reviews/chapter-01-owner.md:41\"."
+          },
+          "card_id": {
+            "type": "string",
+            "description": "Optional: the id of the card you're working, stored with each rule."
+          }
+        },
+        "required": [
+          "rules",
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_report_review",
+      "description": "Report the result of one review pass on one chapter (structure, character, pacing, line, copyedit, ai-tell, echo-word, or sentence-shape). A 'changes_requested' verdict's notes are recorded as feedback; an optional 'rule' is additionally appended to the story's style rules as a durable owner/review decision.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Chapter number this review pass covers."
+          },
+          "pass": {
+            "type": "string",
+            "enum": [
+              "structure",
+              "character",
+              "pacing",
+              "line",
+              "copyedit",
+              "ai-tell",
+              "echo-word",
+              "sentence-shape"
+            ],
+            "description": "Which review pass this is."
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "changes_requested"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "description": "Findings / requested changes, or a brief pass note."
+          },
+          "rule": {
+            "type": "string",
+            "description": "Optional: a durable style rule to append to the story's style_rules."
+          }
+        },
+        "required": [
+          "chapter",
+          "pass",
+          "verdict",
+          "notes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_cold_read_get_text",
+      "description": "FRESH READER SESSIONS ONLY. Get the player-visible text of one chapter (the pilot is chapter 1) plus every earlier chapter as a player would see them — nothing else: no brief, no records, no cards, no other worker's output. Never call story_get_brief or story_get_records in this session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Chapter to cold-read (the pilot is chapter 1). Returns only that chapter's text plus chapters 1..N-1 as a player saw them."
+          }
+        },
+        "required": [
+          "chapter"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_submit_cold_read",
+      "description": "FRESH READER SESSIONS ONLY. Submit one chapter's cold read (C1): every point of confusion from a single, un-primed read; whether the first three lines establish the narrator, their want and the tension; and every character in order of first appearance with only what the text said about them.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "unexplained",
+                    "speaker",
+                    "orientation",
+                    "motive",
+                    "reread",
+                    "contradiction",
+                    "other",
+                    "obvious"
+                  ],
+                  "description": "unexplained = name/term used before it's explained; speaker = unclear speaker or pronoun; orientation = unclear place, time or elapsed time; motive = unexplained motive; reread = had to guess or re-read; contradiction = contradicts earlier text; other = any other confusion; obvious = over-explained: the line explains what every adult already knows or repeats what follows from the line before (quote it)."
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string",
+                  "description": "Where in the chapter (e.g. \"scene 2, third paragraph\")."
+                }
+              },
+              "required": [
+                "category",
+                "text"
+              ]
+            },
+            "description": "Every point of confusion found on a single cold read, plus every over-explained line (category obvious)."
+          },
+          "first_three_lines": {
+            "type": "object",
+            "properties": {
+              "narrator": {
+                "type": "boolean"
+              },
+              "want": {
+                "type": "boolean"
+              },
+              "tension": {
+                "type": "boolean"
+              },
+              "clear": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "narrator",
+              "want",
+              "tension",
+              "clear"
+            ]
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "said": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "said"
+              ]
+            },
+            "description": "Characters in order of first appearance, with only what the text said about them."
+          }
+        },
+        "required": [
+          "chapter",
+          "items",
+          "characters"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_submit_cold_read_fixes",
+      "description": "Record, for a chapter's cold-read report, exactly what changed in the text to fix each item (C2: confusion is the text's fault). Every item needs a fix before the chapter can advance past cold-read fixing.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "item": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fix": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "item",
+                "fix"
+              ]
+            },
+            "description": "One fix per cold-read item id (story_submit_cold_read's returned item ids)."
+          }
+        },
+        "required": [
+          "chapter",
+          "fixes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "story_submit_owner_review_fixes",
+      "description": "Record, for one owner review round of a chapter, how you handled every note the owner left: fixed (what changed in the text), answered (the answer to a question), or declined (only when the note conflicts with the brief, the records or an earlier owner decision — name the conflict). Every note needs a resolution before the revision card counts as done; the owner sees each one in the next round.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The owner review round the card names."
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "fixed",
+                    "answered",
+                    "declined"
+                  ],
+                  "description": "fixed = the text now does what the note asks; answered = the note was a question (how = the answer); declined = only when the note conflicts with the brief, the records or an earlier owner decision (how = the conflict)."
+                },
+                "how": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "What changed in the text, the answer, or why it was declined."
+                }
+              },
+              "required": [
+                "note",
+                "action",
+                "how"
+              ]
+            },
+            "description": "One entry per owner note id on the card (n1, n2, ...)."
+          }
+        },
+        "required": [
+          "chapter",
+          "round",
+          "resolutions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

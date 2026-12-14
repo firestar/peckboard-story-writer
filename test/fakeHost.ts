@@ -1,48 +1,33 @@
-// A stand-in for the Extism host boundary (same shape as project-planner's /
-// graphify's), so the tests can drive real plugin code paths
-// (`Host.getFunctions()` + `Memory`). Importing this module installs the
-// fake; each test then declares only the host functions it cares about.
+// A stand-in for the component's host imports, so the tests can drive real
+// plugin code paths through the plugin SDK's `hostCall`. Importing this
+// module installs the fake host table (the one the generated component
+// entry registers); each test then declares only the host functions it
+// cares about, keyed `peckboard_<name>` as before. A handler may throw (or
+// return `{error}`) to simulate a denial or failure.
 
-const memory = new Map<bigint, string>();
-let nextOffset = 1n;
-
-/// Every host call the code under test made, in order.
+/// Every host call the code under test made, in order (`peckboard_` names).
 export const hostCalls: { name: string; input: any }[] = [];
 
 let handlers: Record<string, (input: any) => unknown> = {};
 
-function alloc(text: string): bigint {
-  const offset = nextOffset++;
-  memory.set(offset, text);
-  return offset;
-}
-
-// Buffers are freed once read (as the real runtime does) so long-running
-// tests don't accumulate every marshalled payload.
-function take(offset: bigint): string | undefined {
-  const text = memory.get(offset);
-  memory.delete(offset);
-  return text;
-}
-
-(globalThis as any).Memory = {
-  fromString: (s: string) => ({ offset: alloc(s) }),
-  find: (offset: bigint) => ({ readString: () => take(offset) ?? "" }),
-};
-
-(globalThis as any).Host = {
-  getFunctions: () =>
-    new Proxy(
-      {},
-      {
-        get: (_target, name: string) => (offset: bigint) => {
-          const input = JSON.parse(take(offset) ?? "{}");
-          hostCalls.push({ name, input });
-          return alloc(JSON.stringify(handlers[name] ? handlers[name](input) : {}));
-        },
-      },
-    ),
-};
+// The SDK looks host functions up by their contract name without the
+// `peckboard_` prefix; answer every name, as the old fake did (`{}` when the
+// test declared no handler).
+(globalThis as any)[Symbol.for("peckboard.plugin.host-table")] = new Proxy(
+  {},
+  {
+    get: (_target, key) => {
+      if (typeof key !== "string") return undefined;
+      const name = `peckboard_${key}`;
+      return (raw: string) => {
+        const input = JSON.parse(raw || "{}");
+        hostCalls.push({ name, input });
+        const h = handlers[name] ?? handlers[key];
+        return JSON.stringify(h ? h(input) : {});
+      };
+    },
+  },
+);
 
 /// Replace the declared host functions and clear the call log.
 export function setHandlers(next: Record<string, (input: any) => unknown>): void {

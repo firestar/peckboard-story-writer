@@ -22,7 +22,6 @@ describe("tool schemas", () => {
     expect(manifest.mcp_tools.map((t: any) => t.name)).toEqual(Object.keys(SCHEMAS));
     for (const tool of manifest.mcp_tools) {
       expect(tool.input_schema).toEqual(JSON.parse(JSON.stringify((SCHEMAS as any)[tool.name])));
-      expect(tool.worker_allowed).toBe(true);
     }
   });
 

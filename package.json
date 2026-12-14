@@ -1,17 +1,21 @@
 {
   "name": "peckboard-story-writer",
-  "version": "0.1.8",
+  "version": "1.0.0",
   "private": true,
-  "description": "PeckBoard plugin: a per-project Story tab that runs a setup wizard (premise, plot, characters, relationships, themes, endings, style rules, banned words — each 'I write it' / 'AI drafts, I edit' / 'AI generates') and then a chaptered writing pipeline (pilot chapter -> owner review gate -> chapters written in order, each handing cumulative continuity notes to the next -> structure/character/pacing/line/copyedit review passes -> export), driving it with cards (peckboard_create_card / peckboard_update_card) and worker MCP tools (story_get_brief, story_get_records, story_submit_records, story_submit_chapter, story_update_state, story_report_review).",
+  "type": "module",
+  "description": "PeckBoard plugin: a per-project Story tab that runs a setup wizard (premise, plot, characters, relationships, themes, endings, style rules, banned words — each 'I write it' / 'AI drafts, I edit' / 'AI generates') and then a chaptered writing pipeline (pilot chapter -> owner review gate -> chapters written in order, each handing cumulative continuity notes to the next -> structure/character/pacing/line/copyedit review passes -> export), driving it with cards and worker MCP tools (story_get_brief, story_get_records, story_submit_records, story_submit_chapter, story_update_state, story_report_review, ...). A peckboard:plugin@1.0.0 component.",
   "scripts": {
-    "bundle": "node esbuild.js",
-    "build": "node esbuild.js && extism-js dist/index.js -i src/index.d.ts -o dist/plugin.wasm",
+    "prepare": "node esbuild.mjs",
+    "build": "node esbuild.mjs && peck-plugin-build",
+    "manifest": "node esbuild.mjs",
     "demo": "esbuild page/main.js --bundle --outfile=.demo/page.js --format=iife --target=es2020",
-    "test": "node esbuild.js && vitest run",
-    "typecheck": "node esbuild.js && tsc --noEmit -p tsconfig.json"
+    "test": "node esbuild.mjs && vitest run",
+    "typecheck": "node esbuild.mjs && tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "peckboard-plugin-sdk": "https://github.com/PeckBoard/peckboard/releases/download/plugin-sdk-v1.0.0/peckboard-plugin-sdk.tgz"
   },
   "devDependencies": {
-    "@extism/js-pdk": "^1.1.1",
     "@types/node": "^20.19.43",
     "esbuild": "^0.23.1",
     "typescript": "^5.9.3",

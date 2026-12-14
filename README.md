@@ -16,60 +16,71 @@ Worker sessions pull context and push results through eleven MCP tools —
 `story_report_review`, the cold-read trio `story_cold_read_get_text` /
 `story_submit_cold_read` / `story_submit_cold_read_fixes`, and
 `story_submit_owner_review_fixes` (see [Worker tools](#worker-tools)) — and
-the plugin stores everything (`data_store`) and mirrors chapters into the
-project's `story/` folder (`project_files_write`).
+the plugin stores everything (capability `store`) and mirrors chapters into
+the project's `story/` folder (`files-write`).
 
-Modelled on [PeckBoard/project-planner](https://github.com/PeckBoard/project-planner):
-same TypeScript -> WASM build via `@extism/js-pdk` / `extism-js`, same
-two-stage esbuild (sandboxed page bundle + plugin bundle), same vitest fake
-host.
+A WebAssembly component for the PeckBoard plugin contract
+`peckboard:plugin@1.0.0` (plugin SDK 1.0.0, QuickJS backend). Requires
+PeckBoard 0.2.0 or later; 0.1.x releases of this plugin (Extism) do not run
+on 0.2.0.
 
 ## Build
 
 ```sh
-npm install
-npm run build        # -> dist/plugin.wasm
+# once: the SDK's packing tool, from the same tag as the npm SDK
+cargo install --locked --git https://github.com/PeckBoard/peckboard \
+  --tag plugin-sdk-v1.0.0 peckboard-plugin-tool --root .tooling
+npm ci
+bash build.sh        # -> dist/story-writer.wasm, packed and checked
 ```
 
-`npm test` runs `node esbuild.js && vitest run` (the page bundle the wasm
-embeds has to exist before the vitest suite that imports `src/http.ts` runs).
+`esbuild.mjs` generates the page bundle and the lessons constant
+(`src/generated/`, not committed) and `manifest.json` (committed) from
+`src/manifest.ts`; `peck-plugin-build` then bundles `src/index.ts`,
+componentizes it and packs it with the manifest. `npm test` runs
+`node esbuild.mjs && vitest run`; `test/manifest.test.ts` fails when the
+committed `manifest.json` is stale (`npm run manifest` rewrites it).
 
-Requires `extism-js` on `PATH` — install it with:
+Smoke test on a scratch PeckBoard (needs a PeckBoard checkout for the
+harness and a 0.2.x binary):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/extism/js-pdk/main/install.sh -o install.sh
-sudo bash install.sh
+node <peckboard>/scripts/plugin-smoke.mjs <peckboard binary> dist/story-writer.wasm scripts/plugin-smoke/story-writer.json
 ```
+
+## Capabilities
+
+| Capability | Why |
+| --- | --- |
+| `store` | brief, records, per-chapter documents, pipeline state |
+| `settings` | the writer / chapter writer / reviewer model settings |
+| `cards` | create, list and advance the pipeline's cards; the `card.step.after` hook |
+| `files-write` | mirror chapters and records into the project's `story/` folder |
+| `models` | the model pickers in the Story tab |
+| `user-authority` | serve the Story tab's authenticated data routes |
+
+Hooks: `mcp.tool.invoke`, `http.request.before`, `http.request.authed`,
+`card.step.after`, `timer.tick`. An operator may grant less; a call the
+grant refuses fails with a `denied: …` error (e.g. without `models` the
+model list route answers 400, while the rest of the Story tab still works).
 
 ## Install from the registry
 
 Releases are listed in the [PeckBoard/creative-flows](https://github.com/PeckBoard/creative-flows)
-registry.
+registry (`registry-v2.json`).
 
 1. **Settings -> Plugin Registry**, **Repositories** tab: add
-   `PeckBoard/creative-flows`.
+   `PeckBoard/creative-flows`. A repository added before PeckBoard 0.2.0
+   points at the old `registry.json` and shows **Old format**: remove it and
+   add `PeckBoard/creative-flows` again.
 2. **Browse** tab: Story Writer -> **Install** (PeckBoard checks the
    download against the registry's sha256).
-3. **Settings -> Plugins**: approve Story Writer's declared hooks. A plugin
-   is inert until approved.
+3. Review and grant the requested capabilities. A plugin is inert until
+   granted.
 4. Open a project's board, click the **⋯** project menu next to
    **Add Card**, and choose **Story**. Reload the page once if the item
    isn't there yet.
 5. Optionally set the `writer_model` / `reviewer_model` settings (below).
-
-## Install (local build)
-
-1. Build `dist/plugin.wasm` (above).
-2. Copy it into your PeckBoard data directory's plugin folder:
-   `<dataDir>/plugins/story-writer.wasm` (the file's stem becomes the
-   plugin id).
-3. Restart PeckBoard (or use its plugin-reload action, if available) so it
-   picks up the new file.
-4. Open **Settings -> Plugins** and approve Story Writer's declared hooks
-   and permissions — a plugin is inert until approved.
-5. Open any project's board: **⋯** project menu -> **Story**.
-6. Optionally set the model settings (below), and pick each story's own
-   pilot and chapter writer in its Story tab.
 
 ## Settings
 
@@ -79,10 +90,10 @@ registry.
 | `chapter_writer_model` | Default chapter writer: chapters 2 onward and their cold-read fix / revision cards. Blank = the pilot writer's model. |
 | `reviewer_model` | Model assigned to the review-pass cards and the cold-read (C1) card. Blank = the board's default model. |
 
-All three are `model` fields: Settings -> Plugins shows a searchable picker over the model
-catalog, and an id the catalog doesn't list can still be typed in. Requires PeckBoard 0.1.130 or
-later — older cores fail to parse the manifest.
-
+All three are text fields holding a model id (`provider:model[@account]`):
+plugin SDK 1.0.0 has no `model` setting kind, so Settings -> Plugins shows a
+plain input instead of the 0.1.x model picker. The Story tab's own pickers
+(below) still list the catalog.
 ### Per-story writer models
 
 Each story can override the two writer settings in its Story tab: **Writer models** on the
@@ -100,7 +111,7 @@ The owner rejected GPT-5.6 Sol's prose. Judge any writer model by a pilot chapte
 actually plays; switch models when a pilot fails rather than adding more rules.
 ## Worker tools
 
-Every tool is project-scoped and `worker_allowed`; inputs are validated
+Every tool is project-scoped and open to worker sessions; inputs are validated
 against `src/schemas.ts` (the same schemas the manifest declares).
 
 | Tool | Params | Does |
@@ -147,7 +158,7 @@ nothing).
   [`firestar/visualnovel`](https://github.com/firestar/visualnovel) (branch
   `main`). Re-vendor it with:
   `gh api repos/firestar/visualnovel/contents/content/writing-lessons.md?ref=main --jq '.content' | base64 -d > docs/writing-lessons.md`.
-  `esbuild.js` (stage 0) embeds it into `src/generated/lessons.ts` at build
+  `esbuild.mjs` (stage 0) embeds it into `src/generated/lessons.ts` at build
   time — never committed, never read from disk at runtime.
 - `src/prompts/lessons.ts` parses the doc into named sections (`process`,
   `memory.*`, `craft.*`, `research.*` / `research.1`..`research.36` /
@@ -187,7 +198,7 @@ nothing).
 
 ## Setup wizard (Story tab)
 
-`page/` is the sandboxed Story tab (vanilla JS, bundled by `esbuild.js`
+`page/` is the sandboxed Story tab (vanilla JS, bundled by `esbuild.mjs`
 stage 1): `bridge.js` (postMessage fetch bridge + `plugin-ui-event`
 refresh; GETs are re-posted with backoff because a cold-loaded frame can
 run before the host attaches its listener), `model.js` (pure catalogs,

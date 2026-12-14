@@ -1,22 +1,18 @@
-// FFI layer: the Peckboard core host functions this plugin calls, and the
-// host_call marshaling helper. Host calls are kept LAZY (inside functions) so
-// the pure modules load under vitest without an Extism runtime.
+// Host layer: the Peckboard host functions this plugin calls, through the
+// plugin SDK's `hostCall` (peckboard:plugin@1.0.0). `hostCall` throws
+// `HostError` on a denial (`denied: …`), a failed operation or an
+// `{"error": …}` reply.
 //
-// KEEP IN SYNC with src/index.d.ts — an undeclared host call traps at runtime.
+// `peck-plugin-build` imports only the host functions named here as string
+// literals, and each must belong to a capability manifest.json requests —
+// keep every call a literal `hostCall("peckboard_…", …)`.
 
-type HostFn = (offset: I64) => I64;
+import { hostCall as sdkHostCall } from "peckboard-plugin-sdk";
 
-/// Call a host function and parse its JSON response, surfacing an
-/// `{"error": ...}` envelope (or a trap) as a thrown Error.
+/// Call a host function and return its parsed JSON reply. Errors (denials,
+/// failures, `{"error": ...}` replies) are thrown as `Error`s.
 export function hostCall(name: string, input: unknown): any {
-  const f = (Host.getFunctions() as Record<string, HostFn>)[name];
-  const mem = Memory.fromString(JSON.stringify(input));
-  const out = f(mem.offset);
-  const parsed = JSON.parse(Memory.find(out).readString());
-  if (parsed && parsed.error !== undefined && parsed.error !== null) {
-    throw new Error(String(parsed.error));
-  }
-  return parsed;
+  return sdkHostCall(name, input);
 }
 
 // ── Plugin document store (data_store permission) ────────────────────────────
@@ -158,26 +154,10 @@ export function updateCard(input: UpdateCardInput): Card {
   return result.card;
 }
 
-// ── Project files (project_files_read / project_files_write) ────────────────
-
-/// Read one UTF-8 text file under the caller's folder; null when missing.
-export function readFileOrNull(path: string): string | null {
-  try {
-    const result = hostCall("peckboard_read_file", { path });
-    return typeof result?.content === "string" ? result.content : null;
-  } catch (_e) {
-    return null;
-  }
-}
+// ── Project files (files-write) ─────────────────────────────────────────────
 
 /// Write one UTF-8 text file under the caller's folder (jailed by core).
 /// Parent dirs are created — story files live under `story/`.
-/// Core only allows this during a tool invocation, never from a page route.
 export function writeFile(path: string, content: string): void {
   hostCall("peckboard_write_file", { path, content, create_dirs: true });
-}
-
-export function listProjectFiles(): string[] {
-  const result = hostCall("peckboard_list_project_files", {});
-  return result?.files ?? [];
 }

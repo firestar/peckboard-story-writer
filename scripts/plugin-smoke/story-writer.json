@@ -1,0 +1,196 @@
+{
+  "description": "story-writer 1.0.0 on a scratch Peckboard (scripts/plugin-smoke.mjs from the Peckboard repo): the public Story page; the eleven story_* tools listed; the catalog entry approved; a project; the Story tab's authed routes scoped to it with x-peckboard-project-id (defaults, models, wizard save, state through store + settings + models); the pipeline started from the page, which creates the project's first pipeline card (cards); the live cards route; an MCP tool call outside a project answered as a tool error; then the operator drops models: the models route is DENIED and audited while the state still answers.",
+  "component": "dist/story-writer.wasm",
+  "plugin": "story-writer",
+  "steps": [
+    {
+      "name": "Story page (http.request.before)",
+      "http": { "method": "GET", "path": "/plugin-api/v1/story-writer", "auth": false },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "content-type": { "$regex": "text/html" },
+          "content-security-policy": { "$regex": "connect-src 'self'" }
+        },
+        "body": { "$regex": "<script" }
+      }
+    },
+    {
+      "name": "tools listed",
+      "mcp": { "method": "tools/list" },
+      "expect": { "tools": { "$contains": { "name": "story_submit_owner_review_fixes" } } }
+    },
+    {
+      "name": "catalog: story-writer 1.0.0 approved",
+      "http": { "method": "GET", "path": "/api/plugins" },
+      "expect": {
+        "status": 200,
+        "body": { "wasm_plugins": { "$contains": { "name": "story-writer", "version": "1.0.0", "status": "approved" } } }
+      }
+    },
+    {
+      "name": "create a project",
+      "http": {
+        "method": "POST",
+        "path": "/api/projects",
+        "body": { "name": "story smoke", "folder_id": "${FOLDER_ID}", "workflow": "task", "worker_count": 0 }
+      },
+      "expect": { "status": 201 },
+      "save": { "PROJECT_ID": "body.id" }
+    },
+    {
+      "name": "defaults (settings, models)",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/defaults",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": {
+        "status": 200,
+        "body": { "max_chapters": { "$exists": true }, "models": { "writer": { "is_default": true } } }
+      }
+    },
+    {
+      "name": "models (models)",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/models",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": { "status": 200, "body": { "models": { "$exists": true } } }
+    },
+    {
+      "name": "wizard save (store)",
+      "http": {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/wizard",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" },
+        "body": {
+          "brief": {
+            "about": "A lighthouse keeper finds the sea has stopped moving.",
+            "basics": {
+              "title": "The Still Sea",
+              "genre": "Urban fantasy",
+              "format": "prose",
+              "chapter_count": 3,
+              "pov": "third",
+              "tense": "past",
+              "tone": "quiet dread",
+              "audience": "adult",
+              "rating": "16+"
+            },
+            "modes": {
+              "premise": "write",
+              "plot_outline": "write",
+              "setting": "write",
+              "characters": "write",
+              "relationships": "write",
+              "themes": "write",
+              "endings": "write",
+              "style_rules": "write",
+              "banned_words": "write"
+            },
+            "status": {},
+            "elements": {
+              "premise": "The sea stops.",
+              "plot_outline": "She finds out why.",
+              "setting": "A coastal town.",
+              "characters": [],
+              "relationships": [],
+              "themes": [],
+              "endings": [],
+              "style_rules": [],
+              "banned_words": []
+            },
+            "updated_at": ""
+          }
+        }
+      },
+      "expect": { "status": 200, "body": { "ok": true } }
+    },
+    {
+      "name": "state (store, settings, models)",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/state",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": {
+        "status": 200,
+        "body": { "project_id": "${PROJECT_ID}", "brief": { "basics": { "title": "The Still Sea" } }, "engine": { "stage": "setup" } }
+      }
+    },
+    {
+      "name": "pipeline start (cards: create_card)",
+      "http": {
+        "method": "POST",
+        "path": "/api/plugin-ui/story-writer/pipeline/start",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" },
+        "body": {}
+      },
+      "expect": { "status": 200 }
+    },
+    {
+      "name": "the pipeline card is on the board",
+      "http": { "method": "GET", "path": "/api/projects/${PROJECT_ID}/cards" },
+      "expect": { "status": 200, "body": { "$contains": { "title": { "$regex": "." } } } }
+    },
+    {
+      "name": "live cards (cards: list_cards)",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/cards",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": { "status": 200, "body": { "cards": { "$exists": true } } }
+    },
+    {
+      "name": "state after start",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/state",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": { "status": 200, "body": { "engine": { "stage": { "$regex": "^(?!setup$)" } } } }
+    },
+    {
+      "name": "MCP tool outside a project: tool error, not a crash (mcp.tool.invoke)",
+      "mcp": { "tool": "story_get_brief", "arguments": {} },
+      "expect": { "json": { "error": { "$regex": "project" } } }
+    },
+    {
+      "name": "operator narrows the grant: no models",
+      "http": {
+        "method": "POST",
+        "path": "/api/plugins/story-writer/grants",
+        "body": {
+          "decision": "grant",
+          "grant": { "capabilities": ["store", "settings", "cards", "files-write", "user-authority"] }
+        }
+      },
+      "expect": { "status": 200, "body": { "plugin": { "status": "approved" } } }
+    },
+    {
+      "name": "models route DENIED",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/models",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": { "status": 400, "body": { "error": { "$regex": "denied" } } }
+    },
+    {
+      "name": "state still answers without models",
+      "http": {
+        "method": "GET",
+        "path": "/api/plugin-ui/story-writer/state",
+        "headers": { "x-peckboard-project-id": "${PROJECT_ID}" }
+      },
+      "expect": { "status": 200, "body": { "project_id": "${PROJECT_ID}" } }
+    },
+    {
+      "name": "denial audited",
+      "audit": { "expect": { "$contains": { "outcome": { "$regex": "denied" } } } }
+    }
+  ]
+}

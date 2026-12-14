@@ -1,6 +1,9 @@
-// The plugin manifest JSON body — identity, hooks, permissions, the project
-// "Story" tab, its authenticated data routes, and the ten MCP tools worker
-// sessions use to pull story context and push results.
+// The plugin manifest (peckboard:plugin@1.0.0 schema): identity,
+// capabilities, hooks, the project "Story" tab, its authenticated data
+// routes, and the eleven MCP tools worker sessions use to pull story context
+// and push results. esbuild.mjs writes it to manifest.json at the repository
+// root, which `peck-plugin pack` embeds in the component;
+// test/manifest.test.ts fails when the committed file drifts from this.
 
 // Single source of truth for the version: package.json. Bundled in by
 // esbuild/vitest (resolveJsonModule) — never hardcode a version string here;
@@ -10,7 +13,7 @@ import { version as VERSION } from "../package.json";
 import { DEFAULT_WRITER_MODEL } from "./types";
 import { SCHEMAS } from "./schemas";
 
-const REPOSITORY = "https://github.com/firestar/peckboard-story-writer";
+export const REPOSITORY = "https://github.com/firestar/peckboard-story-writer";
 
 const DESCRIPTION =
   "Story Writer: a per-project Story tab that runs a setup wizard (what the story is " +
@@ -44,62 +47,77 @@ const ICON =
   '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>' +
   '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
 
-export function manifestJson(): string {
-  const manifest = {
-    description: DESCRIPTION,
+/// Every authed route src/http.ts serves (method, path under API).
+export const UI_ROUTES: [string, string][] = [
+  ["GET", "state"],
+  ["GET", "defaults"],
+  ["GET", "models"],
+  ["POST", "wizard"],
+  ["POST", "pipeline/generate"],
+  ["POST", "pipeline/start"],
+  ["POST", "pipeline/approve"],
+  ["POST", "pipeline/feedback"],
+  ["POST", "pipeline/retry"],
+  ["POST", "pipeline/recreate"],
+  ["POST", "models/story"],
+  ["GET", "export"],
+  ["GET", "cards"],
+  ["GET", "chapter"],
+  ["POST", "review/note"],
+  ["POST", "review/note/update"],
+  ["POST", "review/note/delete"],
+  ["POST", "review/decide"],
+];
+
+export function manifestObject(): any {
+  return {
+    id: "story-writer",
+    name: "Story Writer",
     version: VERSION,
-    repository: REPOSITORY,
+    description: DESCRIPTION,
+
+    // One instance: the pipeline's read-modify-write of the brief / state
+    // documents assumes one call at a time (no store leases).
+    concurrency: 1,
+    // The dashboard state and export assemble every chapter document; leave
+    // headroom over the 128 MiB / 15 s defaults.
+    memory_mib: 256,
+    deadline_secs: 30,
+
+    capabilities: [
+      "store", // brief / records / per-chapter docs / pipeline state
+      "settings", // writer / chapter writer / reviewer model settings
+      "cards", // create, list and advance pipeline cards; card.step.after
+      "files-write", // mirror chapters/records into story/
+      "models", // model picker in the wizard UI
+      "user-authority", // serve the authenticated Story tab data routes
+    ],
 
     hooks: ["mcp.tool.invoke", "http.request.before", "http.request.authed", "card.step.after", "timer.tick"],
 
-    permissions: [
-      "contribute_sidebar", // the project_items tab below
-      "data_store", // brief / records / per-chapter docs / pipeline state
-      "cards_write", // advance pipeline cards (peckboard_update_card)
-      "provide_mcp_tools", // the eleven worker-facing story_* tools
-      "project_files_read", // read story/ files already written
-      "project_files_write", // write chapters/records into story/ (tool-invocation only)
-      "models_read", // model picker in the wizard UI
-      "user_authority", // serve the authenticated Story tab data routes
-    ],
+    routes: {
+      public: [{ method: "GET", path: "/plugin-api/v1/story-writer" }],
+      authed: UI_ROUTES.map(([method, p]) => ({ method, path: `/api/plugin-ui/story-writer/${p}` })),
+    },
 
     // The project's "Story" tab — the wizard and pipeline dashboard live here.
-    project_items: [
-      {
-        id: "story-writer",
-        label: "Story",
-        icon: ICON,
-        path: "/plugin-api/v1/story-writer",
-      },
-    ],
-
-    http_routes: ["GET /plugin-api/v1/story-writer"],
-
-    ui_routes: [
-      "GET /api/plugin-ui/story-writer/state",
-      "GET /api/plugin-ui/story-writer/defaults",
-      "GET /api/plugin-ui/story-writer/models",
-      "POST /api/plugin-ui/story-writer/wizard",
-      "POST /api/plugin-ui/story-writer/pipeline/generate",
-      "POST /api/plugin-ui/story-writer/pipeline/start",
-      "POST /api/plugin-ui/story-writer/pipeline/approve",
-      "POST /api/plugin-ui/story-writer/pipeline/feedback",
-      "POST /api/plugin-ui/story-writer/pipeline/retry",
-      "POST /api/plugin-ui/story-writer/pipeline/recreate",
-      "POST /api/plugin-ui/story-writer/models/story",
-      "GET /api/plugin-ui/story-writer/export",
-      "GET /api/plugin-ui/story-writer/cards",
-      "GET /api/plugin-ui/story-writer/chapter",
-      "POST /api/plugin-ui/story-writer/review/note",
-      "POST /api/plugin-ui/story-writer/review/note/update",
-      "POST /api/plugin-ui/story-writer/review/note/delete",
-      "POST /api/plugin-ui/story-writer/review/decide",
-    ],
-
+    ui: {
+      items: [
+        {
+          kind: "project",
+          id: "story-writer",
+          label: "Story",
+          icon: ICON,
+          path: "/plugin-api/v1/story-writer",
+        },
+      ],
+    },
+    // SDK 1.0.0 has no `model` setting kind: the model ids are strings
+    // (provider:model[@account]); the Story tab has its own model pickers.
     settings: [
       {
-        key: "writer_model",
-        title: "Writer model",
+        id: "writer_model",
+        label: "Writer model",
         description:
           "Default pilot writer: the model (provider:model[@account]) for records, generated " +
           "story elements, the pilot chapter and its cold-read fix / revision cards — and for " +
@@ -107,30 +125,28 @@ export function manifestJson(): string {
           "Story tab. Default: Claude Opus 5.5 — the owner rejected GPT-5.6 Sol's prose on a " +
           "pilot read; judge any writer model by a pilot chapter the owner plays, and switch " +
           "models when a pilot fails, rather than adding more rules.",
-        type: "model",
+        type: "string",
         default: DEFAULT_WRITER_MODEL,
         placeholder: DEFAULT_WRITER_MODEL,
       },
       {
-        key: "chapter_writer_model",
-        title: "Chapter writer model",
+        id: "chapter_writer_model",
+        label: "Chapter writer model",
         description:
           "Default chapter writer: the model for chapters 2 onward and their cold-read fix / " +
           "revision cards. Leave blank to use the pilot writer's model. A story can override " +
           "it in its Story tab.",
-        required: false,
-        type: "model",
+        type: "string",
         placeholder: "Same as the writer model",
       },
       {
-        key: "reviewer_model",
-        title: "Reviewer model",
+        id: "reviewer_model",
+        label: "Reviewer model",
         description:
           "Model id (provider:model[@account]) the pipeline assigns to the structure / " +
           "character / pacing / line / copyedit review-pass cards, and to the cold-read (C1) " +
           "card — always a FRESH session with no story context, only the chapter text.",
-        required: false,
-        type: "model",
+        type: "string",
         placeholder: "claude:claude-opus-5-5@<account>",
       },
     ],
@@ -159,7 +175,6 @@ export function manifestJson(): string {
           "with the call that fetches it; max_chars raises the cap; full:true returns the old " +
           "unsummarized dump (can exceed 100k characters).",
         input_schema: SCHEMAS.story_get_brief,
-        worker_allowed: true,
       },
       {
         name: "story_get_records",
@@ -171,7 +186,6 @@ export function manifestJson(): string {
           "come from characters who could know. Optionally limit to some sections and/or cap " +
           "chapter-indexed sections to a given chapter.",
         input_schema: SCHEMAS.story_get_records,
-        worker_allowed: true,
       },
       {
         name: "story_submit_records",
@@ -182,7 +196,6 @@ export function manifestJson(): string {
           "items are upsert-merged by identity (id, or term/chapter for glossary/chapter_state/" +
           "recaps) so untouched items and fields are kept.",
         input_schema: SCHEMAS.story_submit_records,
-        worker_allowed: true,
       },
       {
         name: "story_submit_chapter",
@@ -192,7 +205,6 @@ export function manifestJson(): string {
           "handoff the next chapter is written from (required on pilot/chapter cards), and any " +
           "records update (who-knows-what, setup/payoff, scene sheets) the chapter caused.",
         input_schema: SCHEMAS.story_submit_chapter,
-        worker_allowed: true,
       },
       {
         name: "story_update_state",
@@ -204,7 +216,6 @@ export function manifestJson(): string {
           "current stage itself is owned by the plugin's stage machine (driven by card.step.after " +
           "/ timer.tick) — this tool never moves it.",
         input_schema: SCHEMAS.story_update_state,
-        worker_allowed: true,
       },
       {
         name: "story_add_style_rules",
@@ -219,7 +230,6 @@ export function manifestJson(): string {
           "(writing, revision, cold-read fix, review) carries the new rules. Returns {added, " +
           "skipped_duplicates, total}.",
         input_schema: SCHEMAS.story_add_style_rules,
-        worker_allowed: true,
       },
       {
         name: "story_report_review",
@@ -229,7 +239,6 @@ export function manifestJson(): string {
           "verdict's notes are recorded as feedback; an optional 'rule' is additionally " +
           "appended to the story's style rules as a durable owner/review decision.",
         input_schema: SCHEMAS.story_report_review,
-        worker_allowed: true,
       },
       {
         name: "story_cold_read_get_text",
@@ -239,7 +248,6 @@ export function manifestJson(): string {
           "no brief, no records, no cards, no other worker's output. Never call story_get_brief " +
           "or story_get_records in this session.",
         input_schema: SCHEMAS.story_cold_read_get_text,
-        worker_allowed: true,
       },
       {
         name: "story_submit_cold_read",
@@ -249,7 +257,6 @@ export function manifestJson(): string {
           "the narrator, their want and the tension; and every character in order of first " +
           "appearance with only what the text said about them.",
         input_schema: SCHEMAS.story_submit_cold_read,
-        worker_allowed: true,
       },
       {
         name: "story_submit_cold_read_fixes",
@@ -258,7 +265,6 @@ export function manifestJson(): string {
           "each item (C2: confusion is the text's fault). Every item needs a fix before the " +
           "chapter can advance past cold-read fixing.",
         input_schema: SCHEMAS.story_submit_cold_read_fixes,
-        worker_allowed: true,
       },
       {
         name: "story_submit_owner_review_fixes",
@@ -269,9 +275,13 @@ export function manifestJson(): string {
           "decision — name the conflict). Every note needs a resolution before the revision card " +
           "counts as done; the owner sees each one in the next round.",
         input_schema: SCHEMAS.story_submit_owner_review_fixes,
-        worker_allowed: true,
       },
     ],
   };
-  return JSON.stringify(manifest);
+}
+
+/// The manifest as written to manifest.json (two-space indent, trailing
+/// newline).
+export function manifestJson(): string {
+  return JSON.stringify(manifestObject(), null, 2) + "\n";
 }

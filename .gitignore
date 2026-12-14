@@ -4,3 +4,6 @@ dist/
 src/generated/
 .tmp/
 _ref/
+.peck-build/
+.tooling/
+.peckboard/
